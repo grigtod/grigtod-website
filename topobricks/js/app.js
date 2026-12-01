@@ -16,7 +16,7 @@ themeToggle.addEventListener('change', () => { setTheme(themeToggle.checked ? 'n
 let sourceUrl, colorUrl, sourceBlob, colorBlob, colorImage, inventory = [], layerBlobs = [];
 let heightUsesNasa = false, colorUsesNasa = false;
 const terrainPalette = ['#0055bf', '#607d62', '#237841', '#184632', '#bbd800', '#e4cd9e', '#f2cd37', '#fe8a18', '#582a12', '#6c6e68', '#a0a5a9', '#f4f4f4'];
-let levelParts = [], brickCacheKey, brickResult, brickBuild, renderedBrickLayout, renderedBrickModel, brickOutlines = false, brickStep = 1, layoutFullscreen, loadedPreset = false, presetDirty = false, presetSnapshot, palette = terrainPalette.slice(0, 8);
+let levelParts = [], brickCacheKey, brickResult, brickBuild, renderedBrickLayout, renderedBrickModel, brickOutlines = false, brickStep = 1, layoutFullscreen, loadedPreset = false, presetDirty = false, presetSnapshot, palette = terrainPalette.slice(0, 8), hiddenPalette = [];
 const viewer = createViewer(byId('mesh'), byId('reset-mesh'));
 const brickViewer = createBrickViewer(byId('brick-3d'), byId('reset-bricks'));
 const inventoryMode = 'all';
@@ -59,7 +59,8 @@ function setSourceState(ready) {
   ['layer-count', 'cutoff', 'curve'].forEach(id => byId(id).disabled = !ready);
   const colorDrop = byId('color-drop');
   byId('color-input').disabled = !ready;
-  byId('load-color-nasa').disabled = !ready;
+  byId('use-height-as-color').disabled = !ready;
+  if (!ready) byId('height-as-color').hidden = true;
   colorDrop.classList.toggle('disabled', !ready);
   colorDrop.setAttribute('aria-disabled', String(!ready));
 }
@@ -106,28 +107,36 @@ function renderPalette() {
     });
     menu.append(summary, options); level.append(`Level ${index + 1}`, menu); return level;
   })));
-  document.querySelectorAll('[data-add-palette]').forEach(button => button.disabled = palette.length >= Number(layerCount.value));
 }
-function resizePalette(size) { const old = palette; palette = Array.from({ length: size }, (_, index) => old[index] || terrainPalette[index] || old[old.length - 1]); renderPalette(); }
-async function showSource(blob) { sourceBlob = blob; URL.revokeObjectURL(sourceUrl); sourceUrl = URL.createObjectURL(blob); sourceImage.src = sourceUrl; if (!sourceImage.complete) await new Promise((resolve, reject) => { sourceImage.addEventListener('load', resolve, { once: true }); sourceImage.addEventListener('error', reject, { once: true }); }); byId('height-preview').hidden = false; byId('drop-zone').hidden = true; byId('height-nasa').hidden = true; }
-async function showColor(blob) { colorBlob = blob; URL.revokeObjectURL(colorUrl); colorUrl = URL.createObjectURL(blob); colorTexture.src = colorUrl; await colorTexture.decode(); colorImage = colorTexture; updateColorModeOptions(); byId('color-preview').hidden = false; byId('color-drop').hidden = true; byId('color-nasa').hidden = true; }
-function clearColor() { colorBlob = undefined; URL.revokeObjectURL(colorUrl); colorUrl = undefined; colorTexture.removeAttribute('src'); colorImage = undefined; colorUsesNasa = false; updateColorModeOptions(); byId('color-input').value = ''; byId('color-preview').hidden = true; byId('color-drop').hidden = false; byId('color-nasa').hidden = false; }
-async function loadSampleTexture(path, load, button) {
+function resizePalette(size) {
+  if (size < palette.length) hiddenPalette = palette.slice(size).concat(hiddenPalette);
+  palette = palette.slice(0, size);
+  while (palette.length < size) palette.push(hiddenPalette.shift() || terrainPalette[palette.length] || palette.at(-1));
+  renderPalette();
+}
+async function showSource(blob) { sourceBlob = blob; URL.revokeObjectURL(sourceUrl); sourceUrl = URL.createObjectURL(blob); sourceImage.src = sourceUrl; if (!sourceImage.complete) await new Promise((resolve, reject) => { sourceImage.addEventListener('load', resolve, { once: true }); sourceImage.addEventListener('error', reject, { once: true }); }); byId('height-preview').hidden = false; byId('drop-zone').hidden = true; byId('earth-example-action').hidden = true; byId('height-as-color').hidden = false; }
+async function showColor(blob) { colorBlob = blob; URL.revokeObjectURL(colorUrl); colorUrl = URL.createObjectURL(blob); colorTexture.src = colorUrl; await colorTexture.decode(); colorImage = colorTexture; updateColorModeOptions(); byId('color-preview').hidden = false; byId('color-drop').hidden = true; byId('height-as-color').hidden = true; }
+function clearColor() { colorBlob = undefined; URL.revokeObjectURL(colorUrl); colorUrl = undefined; colorTexture.removeAttribute('src'); colorImage = undefined; colorUsesNasa = false; updateColorModeOptions(); byId('color-input').value = ''; byId('color-preview').hidden = true; byId('color-drop').hidden = false; byId('height-as-color').hidden = false; }
+async function loadEarthExample() {
+  const button = byId('load-earth-example');
   button.disabled = true;
   try {
-    const response = await fetch(path);
-    if (!response.ok) throw new Error('Load failed');
-    await load(await response.blob());
-  } catch {
-    status.textContent = 'Sample image is not available yet.';
-  } finally { button.disabled = false; }
+    await withLoading(async () => {
+      const [heightResponse, colorResponse] = await Promise.all([fetch('assets/samples/topo.jpg'), fetch('assets/samples/colour.jpg')]);
+      if (!heightResponse.ok || !colorResponse.ok) throw new Error();
+      loadedPreset = false; presetDirty = false; heightUsesNasa = colorUsesNasa = true;
+      await showSource(await heightResponse.blob()); await showColor(await colorResponse.blob());
+      syncGrid(byId('grid-width')); setSourceState(true); await renderLayers(); showTab('source-section');
+      status.textContent = 'Earth example loaded.';
+    });
+  } catch { status.textContent = 'Earth example is not available yet.'; } finally { button.disabled = false; }
 }
 const blobData = blob => new Promise(resolve => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.readAsDataURL(blob); });
 const dataBlob = async data => (await fetch(data)).blob();
 function applyPresetSettings(config) {
   layerCount.value = config.count; byId('cutoff').value = Math.round(config.cutoff * 100); byId('curve').value = config.curve; byId('vertical-scale').value = config.vertical; byId('mesh-detail').value = config.detail;
   document.querySelectorAll('[data-grid="width"]').forEach(input => input.value = config.gridWidth); document.querySelectorAll('[data-grid="height"]').forEach(input => input.value = config.gridHeight);
-  palette = config.palette || palette; document.querySelectorAll('[data-color-mode]').forEach(input => input.value = config.colorMode); updateControlValues(); updateColorModeOptions();
+  palette = config.palette || palette; hiddenPalette = []; document.querySelectorAll('[data-color-mode]').forEach(input => input.value = config.colorMode); updateControlValues(); updateColorModeOptions();
 }
 async function loadPreset(file) {
   const preset = JSON.parse(await file.text());
@@ -168,10 +177,17 @@ async function getBrickResult() {
   }
   return brickResult;
 }
+function updateMissingWarnings(result) {
+  const missing = Boolean(result?.bricks.some(brick => brick.missing));
+  byId('brick-3d-warning').hidden = !missing;
+  byId('parts-warning').hidden = !missing;
+  return missing;
+}
 async function renderBrickLayout() {
   const destination = byId('brick-layers'), message = byId('brick-status');
   const result = await getBrickResult();
-  if (!result) { destination.replaceChildren(); message.hidden = false; return; }
+  if (!result) { updateMissingWarnings(); destination.replaceChildren(); message.classList.remove('inventory-warning'); message.hidden = false; return; }
+  const missing = updateMissingWarnings(result);
   if (renderedBrickLayout === result) return;
   const bricksByLayer = result.bricks.reduce((layers, brick) => { (layers[brick.layer] ||= []).push(brick); return layers; }, []);
   destination.replaceChildren(...result.layers.map((layer, index) => {
@@ -183,8 +199,9 @@ async function renderBrickLayout() {
     const card = document.createElement('article'), title = document.createElement('h3'), download = document.createElement('a');
     card.className = 'layer'; title.textContent = `Step ${index + 1} - ${bricks.length} parts`; download.textContent = 'Download PNG'; download.download = `brick-step-${index + 1}.png`; download.href = canvas.toDataURL('image/png'); card.onclick = event => { if (!event.target.closest('a')) openLayoutFullscreen(canvas, bricks, studSize, labelHeight); }; card.append(title, canvas, download); return card;
   }));
-  message.hidden = !result.missing;
-  if (result.missing) message.textContent = `${result.missing} pink placeholder bricks were added because the inventory could not fill every cell.`;
+  message.hidden = !missing;
+  message.classList.toggle('inventory-warning', missing);
+  if (missing) message.textContent = 'Pink bricks - not enough components in the inventory!';
   renderedBrickLayout = result;
 }
 function drawLayoutFullscreen() {
@@ -198,7 +215,8 @@ function openLayoutFullscreen(canvas, bricks, studSize, labelHeight) { layoutFul
 function closeLayoutFullscreen() { layoutFullscreen = undefined; byId('layout-fullscreen').hidden = true; }
 async function renderBrickModel() {
   const result = await getBrickResult();
-  if (!result) return;
+  if (!result) { updateMissingWarnings(); return; }
+  updateMissingWarnings(result);
   if (renderedBrickModel === result) brickViewer.draw(); else {
     const control = byId('brick-step-control'), slider = byId('brick-step'); brickStep = result.layers.length;
     control.hidden = brickStep < 2; slider.max = brickStep; slider.value = brickStep; byId('brick-step-value').value = brickStep;
@@ -214,10 +232,12 @@ async function renderBrick() {
 }
 async function renderParts() {
   const destination = byId('parts-list');
-  await getBrickResult();
+  const result = await getBrickResult();
+  updateMissingWarnings(result);
   if (!levelParts.length) { destination.textContent = 'Generate a layout to see its required pieces.'; return; }
   destination.replaceChildren(...levelParts.map((parts, index) => {
-    const section = document.createElement('section'), title = document.createElement('h3'), button = document.createElement('button'), table = document.createElement('table');
+    const section = document.createElement('details'), title = document.createElement('summary'), button = document.createElement('button'), table = document.createElement('table');
+    section.className = 'parts-level';
     title.textContent = `Level ${index + 1}`; button.textContent = 'Download level CSV';
     button.onclick = () => downloadCsv(`brick-level-${index + 1}.csv`, ['level', 'designId', 'color', 'elementId', 'quantity'], parts.map(part => [index + 1, part.designId, part.color, part.elementId, part.quantity]));
     table.innerHTML = '<thead><tr><th>Brick</th><th>Colour</th><th>Design ID</th><th>Element ID</th><th>Qty</th></tr></thead>';
@@ -240,7 +260,7 @@ addUploadHandlers(byId('drop-zone'), byId('file-input'), async blob => { heightU
 addUploadHandlers(byId('load-section').querySelector('.drop-zone'), byId('preset-input'), async file => { try { await loadPreset(file); } catch (error) { status.textContent = error.message; } finally { byId('preset-input').value = ''; } }, file => file && (file.type === 'application/json' || file.name.endsWith('.topobricks')));
 const brickVisible = () => !byId('brick-section').hidden || !byId('brick-3d-section').hidden;
 addUploadHandlers(byId('color-drop'), byId('color-input'), async blob => { if (!sourceImage.naturalWidth || !warnPresetChanged()) return; colorUsesNasa = false; await showColor(blob); status.textContent = 'Colour texture loaded.'; if (brickVisible()) await withLoading(() => renderBrick()); });
-document.querySelectorAll('input[type="range"]').forEach(input => { if (input.id === 'brick-step') return; input.addEventListener('input', () => { if (input.dataset.grid) syncGrid(input); if (input === layerCount) palette.length > Number(layerCount.value) ? resizePalette(Number(layerCount.value)) : renderPalette(); updateControlValues(); }); input.addEventListener('change', async () => { if (!warnPresetChanged()) return; invalidateBrick(); await withLoading(async () => { await renderLayers(); if (brickVisible()) await renderBrick(); }); }); });
+document.querySelectorAll('input[type="range"]').forEach(input => { if (input.id === 'brick-step') return; input.addEventListener('input', () => { if (input.dataset.grid) syncGrid(input); if (input === layerCount) resizePalette(Number(layerCount.value)); updateControlValues(); }); input.addEventListener('change', async () => { if (!warnPresetChanged()) return; invalidateBrick(); await withLoading(async () => { await renderLayers(); if (brickVisible()) await renderBrick(); }); }); });
 document.querySelectorAll('[data-color-mode]').forEach(input => input.addEventListener('change', () => { if (!warnPresetChanged()) return; document.querySelectorAll('[data-color-mode]').forEach(control => control.value = input.value); invalidateBrick(); updatePaletteVisibility(); if (brickVisible()) withLoading(() => renderBrick()); }));
 byId('tabs').addEventListener('click', event => { const tab = event.target.closest('[role="tab"]'); if (tab) showTab(tab.dataset.tab); });
 byId('save-preset').onclick = savePreset;
@@ -274,10 +294,9 @@ byId('download-pab').addEventListener('click', () => {
   downloadCsv('brick-order.csv', ['elementId', 'quantity'], [...totals].map(([elementId, quantity]) => [elementId, quantity]), true);
 });
 byId('download-ldr').addEventListener('click', async () => { const result = await getBrickResult(); if (result) downloadLdr(result); });
-byId('load-height-nasa').addEventListener('click', event => loadSampleTexture('assets/samples/topo.jpg', async blob => { heightUsesNasa = true; await setImage(blob); }, event.currentTarget));
-byId('load-color-nasa').addEventListener('click', event => loadSampleTexture('assets/samples/colour.jpg', async blob => { colorUsesNasa = true; await showColor(blob); status.textContent = 'Colour texture loaded.'; if (brickVisible()) await withLoading(() => renderBrick()); }, event.currentTarget));
-byId('delete-height').addEventListener('click', async () => { if (!warnPresetChanged()) return; sourceBlob = undefined; sourceImage.removeAttribute('src'); heightUsesNasa = false; layerBlobs = []; clearColor(); byId('height-preview').hidden = true; byId('drop-zone').hidden = false; byId('height-nasa').hidden = false; setSourceState(false); showTab('source-section'); status.textContent = 'Drop a height map to begin.'; });
+byId('load-earth-example').addEventListener('click', loadEarthExample);
+byId('use-height-as-color').addEventListener('click', async () => { if (!sourceBlob || !warnPresetChanged()) return; colorUsesNasa = false; await withLoading(async () => { await showColor(sourceBlob); status.textContent = 'Height texture loaded as the colour texture.'; if (brickVisible()) await renderBrick(); }); });
+byId('delete-height').addEventListener('click', async () => { if (!warnPresetChanged()) return; sourceBlob = undefined; sourceImage.removeAttribute('src'); heightUsesNasa = false; layerBlobs = []; clearColor(); byId('height-preview').hidden = true; byId('drop-zone').hidden = false; byId('earth-example-action').hidden = false; setSourceState(false); showTab('source-section'); status.textContent = 'Drop a height map to begin.'; });
 byId('delete-color').addEventListener('click', async () => { clearColor(); status.textContent = 'Colour texture removed.'; if (brickVisible()) await withLoading(renderBrick); });
 
 updateControlValues(); renderPalette(); updateColorModeOptions(); setSourceState(false); setPresetInventory(inventoryMode);
-document.querySelectorAll('[data-add-palette]').forEach(button => button.onclick = () => { if (palette.length >= Number(layerCount.value) || !warnPresetChanged()) return; resizePalette(palette.length + 1); invalidateBrick(); if (brickVisible()) withLoading(renderBrick); });
