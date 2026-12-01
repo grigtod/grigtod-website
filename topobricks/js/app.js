@@ -131,6 +131,16 @@ async function loadEarthExample() {
     });
   } catch { status.textContent = 'Earth example is not available yet.'; } finally { button.disabled = false; }
 }
+async function loadPresetExample(button, file, name) {
+  button.disabled = true;
+  try {
+    const response = await fetch(`assets/samples/${file}`);
+    if (!response.ok) throw new Error();
+    await loadPreset(await response.blob());
+    status.textContent = `${name} example loaded.`;
+    showTab('brick-3d-section');
+  } catch { status.textContent = `${name} example is not available yet.`; } finally { button.disabled = false; }
+}
 const blobData = blob => new Promise(resolve => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.readAsDataURL(blob); });
 const dataBlob = async data => (await fetch(data)).blob();
 function applyPresetSettings(config) {
@@ -295,6 +305,7 @@ byId('download-pab').addEventListener('click', () => {
 });
 byId('download-ldr').addEventListener('click', async () => { const result = await getBrickResult(); if (result) downloadLdr(result); });
 byId('load-earth-example').addEventListener('click', loadEarthExample);
+[['load-australia-example', 'australia.topobricks', 'Australia'], ['load-flag-example', 'flag.topobricks', 'Flag'], ['load-logo-example', 'logo.topobricks', 'Logo'], ['load-maze-example', 'maze.topobricks', 'Maze'], ['load-puppy-example', 'puppy.topobricks', 'Puppy'], ['load-qr-code-example', 'qrCode.topobricks', 'QR Code'], ['load-uk-example', 'uk.topobricks', 'UK']].forEach(([id, file, name]) => byId(id).addEventListener('click', () => loadPresetExample(byId(id), file, name)));
 byId('use-height-as-color').addEventListener('click', async () => { if (!sourceBlob || !warnPresetChanged()) return; colorUsesNasa = false; await withLoading(async () => { await showColor(sourceBlob); status.textContent = 'Height texture loaded as the colour texture.'; if (brickVisible()) await renderBrick(); }); });
 byId('delete-height').addEventListener('click', async () => { if (!warnPresetChanged()) return; sourceBlob = undefined; sourceImage.removeAttribute('src'); heightUsesNasa = false; layerBlobs = []; clearColor(); byId('height-preview').hidden = true; byId('drop-zone').hidden = false; byId('earth-example-action').hidden = false; setSourceState(false); showTab('source-section'); status.textContent = 'Drop a height map to begin.'; });
 byId('delete-color').addEventListener('click', async () => { clearColor(); status.textContent = 'Colour texture removed.'; if (brickVisible()) await withLoading(renderBrick); });
